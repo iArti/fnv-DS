@@ -1,61 +1,15 @@
-# Fallout: New Vegas on the RG35XX Pro (and other H700 handhelds)
+# fnv-DS: Fallout: New Vegas on Anbernic RG DS
 
-**This port was vibecoded: it was written with AI assistance, mainly by Claude (Anthropic), with some secondary work
-by Qwen 4 A3B.**
+A work-in-progress fork of [fnv-handheld](https://github.com/Darrel-954/fnv-handheld) for **Anbernic RG DS** on
+**64-bit ROCKNIX**, using native ARM64 recompilation, SDL2 and OpenGL ES 3.
 
-A native port of Fallout: New Vegas to ARM Linux handhelds running ROCKNIX. It runs as a **static recompilation**:
-your copy of `FalloutNV.exe` is translated to C++ on your PC and compiled for the handheld. Windows, Direct3D 9,
-DirectSound and the rest are replaced by a small platform layer (SDL2, OpenGL ES 3, the system's audio). It uses no
-emulator and no Wine on the device.
+**Status:** build and launcher preparation. An on-device build and performance are not yet verified.
+The first target is one fullscreen game view and the built-in controller (both sticks). A separate interactive
+Pip-Boy on the lower display is a future milestone, not supported yet.
 
-**This repository contains no part of the game.** You need your own Steam copy of Fallout: New Vegas. A script turns it
-into a folder you copy to the SD card. Everything it generates stays on your machine.
-
-| | |
-| --- | --- |
-| Tested device | Anbernic RG35XX Pro (Allwinner H700, Mali-G31, 1 GB RAM), ROCKNIX with its 64-bit userland |
-| Graphics driver | Mali blob (full speed, needs a custom ROCKNIX build, see below) or Mesa Panfrost (stock ROCKNIX, same binary, roughly half the frame rate) |
-| Frame rate (Mali blob) | 20-30 fps outdoors at 640x480 with the built-in low preset, ~24 in busy interiors, ~29 on the Strip |
-| Content | Base game and all DLC (Dead Money, Honest Hearts, Old World Blues, Lonesome Road, Gun Runners' Arsenal, Courier's Stash), sound, voices, music, radio, controller with rumble |
-| Missing | Video playback (Bink intro videos are skipped). Mods are untested (plugins only, no script extenders). |
-
-## Use the Mali blob driver for playable frame rates
-
-The game runs best on Arm's **Mali blob** GPU driver. Stock ROCKNIX images for the H700 ship only the open-source
-Mesa **Panfrost** driver. The port runs on Panfrost too (one binary works with either driver, nothing to choose at
-build time), but at roughly half the frame rate:
-
-| Scene (same device, same build) | Panfrost | Mali blob |
-| --- | --- | --- |
-| Goodsprings, facing a building | 11.8 fps | 21.6 fps |
-| Prospector Saloon (interior) | 9.3 fps | 24.4 fps |
-| Open Mojave | 16.6 fps | 26.3 fps |
-
-ROCKNIX already ships the blob for other devices with the same GPU, but on the H700 it does not work out of the box:
-the kernel driver never takes the GPU out of reset, the blob uses AFBC framebuffer compression that the H700's
-Mali-G31 lacks, and the display can only show window buffers in contiguous memory.
-**[rocknix-h700-mali](https://github.com/Darrel-954/rocknix-h700-mali)** fixes all three. It builds a complete ROCKNIX image for H700
-devices with:
-- the Mali blob as the default GPU driver, with OpenGL ES 3.2 and Vulkan;
-- Panfrost still available through the GPU driver option in ROCKNIX's settings (and a reboot).
-
-To use the blob, **install a ROCKNIX image from that project**:
-- **Ready-made images** are on its [Releases page](https://github.com/Darrel-954/rocknix-h700-mali/releases/latest):
-  a fresh-install image (`.img.gz`) in DDR3 and DDR4 variants, plus a `.tar` that updates an existing ROCKNIX
-  install and keeps your settings and games. Its README explains which variant your device needs and how to install
-  it ("Installing the result").
-- Or **build the image yourself** with its `build.sh`: it compiles all of ROCKNIX from source, so plan for several
-  hours and about 80 GB of disk space.
-
-Then install this port as described below. This port was developed and measured on such an image. Keep zram swap
-enabled with either driver (see Memory below).
-
-**If you stay on Panfrost**, the GPU is the limit, so the settings that reduce its work help most (Settings > Display,
-measured in Goodsprings): **Draw Distance** Medium 13.6 fps, **Near 16.9**; **Resolution** 480x360 13.6 fps, 400x300
-15.2, **320x240 16.6**.
-
-Other H700 devices (RG35XX Plus/H/SP/2024, RG40XX, RG CubeXX, RG34XX) should work the same, but only the Pro has been
-tested. The game folder takes about 9 GB on the games partition.
+Use the ROCKNIX image for the RG DS and the graphics driver it already provides. Do not install a different
+device's image or GPU libraries. The game and generated files are not included: build locally from your
+own unmodified Steam installation, and do not share the generated game files.
 
 ## Installing: three steps
 
@@ -95,10 +49,13 @@ linking only; the device uses its own). No containers or virtual machines are in
 ### Run the build
 
 ```sh
-git clone <this repository> fnv-handheld
-cd fnv-handheld
+git clone https://github.com/iArti/fnv-DS.git
+cd fnv-DS
+./build.sh --check
 ./build.sh
 ```
+
+`./build.sh --check` checks the host tools without downloading anything. Add a game directory after `--check` to validate the Steam executable and base game files without building.
 
 It looks for the game in your Steam libraries and asks you to confirm, or to type the folder (in Steam: right-click
 the game > Manage > Browse local files). You can also pass the folder: `./build.sh "/path/to/Fallout New Vegas"`.
@@ -110,8 +67,7 @@ It takes 30-90 minutes. A rerun skips the steps that are already done. The steps
    install is only read, never modified.
 3. Recompiles the exe to C++ (`recomp/out/`) and compiles it for the handheld's ARM CPU.
 4. Converts every texture to ETC2, a format the handheld's GPU reads natively (`work/textures.etc2pack`, 1.8 GB). It
-   also makes smaller copies of the base game's texture and sound archives (`work/mobile/`) so the game fits in 1 GB
-   of RAM.
+   also makes smaller copies of the base game's texture and sound archives (`work/mobile/`) to keep the initial build light on memory.
 5. Writes `output/`:
    - `output/Fallout New Vegas.sh`: the entry in the Ports menu.
    - `output/fnv/`: the game folder: the binary, your game data, the texture pack and the launcher script (8.5 GB).
@@ -165,10 +121,16 @@ To update the port later: back up `roms/ports/fnv/docs/` (your settings and save
   setting in the menu.
 - Log files: `fnv/play.log` and `fnv/play.out`.
 
-### Memory
+### First hardware check
 
-The game is tight on a 1 GB device: ROCKNIX's zram swap must stay enabled. The port starts the game's own memory
-cleanup at 700 MB and stops EmulationStation while you play (it restarts when you quit).
+- Start with the existing 480×360 internal preset. Check the menu, a save outdoors and an interior, and test
+  the two sticks separately for movement and camera. Keep zram enabled for the first run; no kernel or GPU
+  memory limits are changed by the launcher.
+- `play.out` records the Sway/Wayland socket; `play.log` records the SDL outputs, selected output and gamepad.
+  If Sway chooses the wrong panel, use the display index shown in that log. With an SSH shell on the device,
+  run `FNV_DISPLAY_INDEX=1 sh /storage/roms/ports/fnv/play.sh` (replace the index/path with your setup).
+- The fullscreen output request depends on the compositor. If it is ignored, collect `swaymsg -t get_outputs`
+  and the logs before adding a device-specific routing rule. No fixed DSI connector names are assumed.
 
 ## Troubleshooting
 
@@ -224,11 +186,10 @@ were solved.
     - `gfx_gles.cpp` and `gfx_d3dbc.cpp`: D3D9 → GLES 3, with a shader translator
     - `pal_*.cpp`: Win32, DirectSound, DirectShow and XInput emulation
     - `fnv_hooks.cpp`: game-specific fixes and the added menu options
-  - `recomp/tools/recomp_build_linux.py`: the build (armhf, aarch64 and i686 targets; PGO and LTO options).
+  - `recomp/tools/recomp_build_linux.py`: ARM64 cross-build and compiler options.
   - `recomp/tools/texpack/`: the ETC2 texture packer. `recomp/tools/mobile_archives.py` shrinks the archives.
 - `scripts/device/`: the launcher, plus test and benchmark scripts that run on the device.
-- `AGENTS.md`: the full development log. It records every measurement, dead end and design decision, and lists the
-  optimisation ideas still open. Start there if you want to work on the port.
+- `AGENTS.md`: fork scope and validation rules.
 
 ## Legal
 
