@@ -1,16 +1,14 @@
 #!/bin/sh
-# Build an armhf variant, upload it to the device as fnv_<name> (default build: fnv_linux), optionally bench it.
-# usage: scripts/build_deploy.sh [name] [--bench]    (FNV_CFLAGS / FNV_LDFLAGS / FNV_LTO in the environment)
-set -e
-P=$(cd "$(dirname "$0")/.." && pwd)
-DEV=${FNV_DEVICE:?set FNV_DEVICE=root@<device address>}
-NAME=${1:-}; [ "$NAME" = "--bench" ] && NAME=
-cd $P/recomp
-if [ -n "$NAME" ] && [ "$NAME" != "--bench" ]; then export FNV_VARIANT=$NAME; D=out/recomp/linux_armhf_$NAME; T=fnv_$NAME
-else D=out/recomp/linux_armhf; T=fnv_linux; fi
-python3 -B tools/recomp_build_linux.py 2>&1 | grep -E "error|failed|linked"
-llvm-size $D/fnv_linux | tail -1 | awk '{printf "text %.1f MB\n", $1/1048576}'
-llvm-objcopy --strip-debug $D/fnv_linux $D/fnv_linux.stripped
-rsync -t --no-perms $P/scripts/device/*.sh $DEV:/storage/roms/ports/fnv/   # temp file + rename: a running devbench.sh keeps its copy
-rsync -t --no-perms $D/fnv_linux.stripped $DEV:/storage/roms/ports/fnv/$T
-case " $* " in *" --bench "*) ssh -o BatchMode=yes $DEV "sh /storage/roms/ports/fnv/devbench.sh ${NAME:-default} ./$T";; esac
+# Developer helper: build the ARM64 GLES binary and sync it to an existing RG DS install.
+# Set FNV_DEVICE to the SSH host, e.g. root@rgds. Does not copy any game files.
+set -eu
+P=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+DEV=${FNV_DEVICE:?set FNV_DEVICE to an SSH host}
+cd "$P/recomp"
+FNV_TARGET=aarch64 FNV_GFX=1 FNV_VARIANT=a64gfx python3 -B tools/recomp_build_linux.py
+D=out/recomp/linux_aarch64_a64gfx
+llvm-objcopy --strip-debug "$D/fnv_linux" "$D/fnv_linux.stripped"
+ROOT=/storage/roms/ports
+rsync -t --no-perms "$P/scripts/device/Fallout New Vegas.sh" "$DEV:$ROOT/"
+rsync -t --no-perms "$P/scripts/device/play.sh" "$P/scripts/device/rgds-wayland.sh" "$DEV:$ROOT/fnv/"
+rsync -t --no-perms "$D/fnv_linux.stripped" "$DEV:$ROOT/fnv/fnv_a64gfx"
