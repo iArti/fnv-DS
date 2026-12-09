@@ -1,16 +1,38 @@
 #!/bin/sh
-# Runs ON THE DEVICE (from "Fallout New Vegas.sh" in the ports menu, as its own systemd unit): stops EmulationStation
-# (183 MB the game needs; Sway keeps running), plays the game with the controller from the main menu, then gives the
-# screen back to EmulationStation. Quit: the game's own menu, or hold the guide (Menu) button for 2 s.
-# Log: play.log next to this script
-D=$(cd "$(dirname "$0")" && pwd)
-cd "$D"
-systemctl stop essway.service
-# Mali blob page pools: the device pool kept 64 MB of free pages and each GL context up to 64 MB more (RAM the game then
-# lacked: zram). 4 MB each (pages); not persistent, reset at boot. MALI_POOL=16384 restores the driver default.
-M=/sys/class/misc/mali0/device/mempool; [ -w $M/max_size ] && { echo ${MALI_POOL:-1024} > $M/max_size; echo ${MALI_POOL:-1024} > $M/ctx_default_max_size; }
-sleep 2
-export XDG_RUNTIME_DIR=/var/run/0-runtime-dir WAYLAND_DISPLAY=wayland-1 SDL_VIDEODRIVER=wayland
-chmod +x ./fnv_a64gfx 2>/dev/null   # in case the copy (network share) dropped the execute bit
-./fnv_a64gfx --exe "$D/FalloutNV.exe" --docs "$D/docs" --log "$D/play.log" >"$D/play.out" 2>&1
-systemctl start essway.service
+# Run on RG DS under ROCKNIX; leave Sway up and restore EmulationStation on exit.
+D=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
+cd "$D" || exit 1
+exec >"$D/play.out" 2>&1
+. "$D/rgds-wayland.sh"
+fnv_wayland || exit 1
+printf '[rgds] runtime=%s wayland=%s video=%s display_index=%s\n' \
+    "${XDG_RUNTIME_DIR:-}" "$WAYLAND_DISPLAY" "$SDL_VIDEODRIVER" "${FNV_DISPLAY_INDEX:-auto}"
+[ -f ./fnv_a64gfx ] && [ -r ./FalloutNV.exe ] && [ -r ./Data/FalloutNV.esm ] || {
+    echo 'RG DS: incomplete port folder (binary, FalloutNV.exe or Data/FalloutNV.esm missing).' >&2
+    exit 1
+}
+chmod +x ./fnv_a64gfx || exit 1
+es_stopped=0
+game_pid=
+restore_es() {
+    if [ "$es_stopped" -eq 1 ]; then
+        systemctl start essway.service || echo 'RG DS: could not restart EmulationStation.' >&2
+    fi
+}
+stop_game() {
+    if [ -n "$game_pid" ]; then
+        kill "$game_pid" 2>/dev/null || :
+        wait "$game_pid" 2>/dev/null || :
+    fi
+    exit 1
+}
+trap restore_es EXIT
+trap stop_game HUP INT TERM
+if systemctl is-active --quiet essway.service; then
+    es_stopped=1
+    systemctl stop essway.service || exit 1
+fi
+./fnv_a64gfx --exe "$D/FalloutNV.exe" --docs "$D/docs" --log "$D/play.log" &
+game_pid=$!
+wait "$game_pid"
+exit $?
