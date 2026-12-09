@@ -1,6 +1,6 @@
 // GLES 3 backend for the PAL's Direct3D 9 command ring (gfx_gles.h). Mirrors web/recomp/renderer.js:
 //   - textures: D3D formats map to GL formats; BGRA data is swapped on upload; DXT/ATI blocks are decoded on the CPU
-//     (the Mali-G31 has no BC formats); FNV_TEX_SKIP (default 1) drops the top mip of big textures to save memory;
+//     when the driver does not support BC textures; FNV_TEX_SKIP (default 1) drops the top mip of big textures to save memory;
 //   - shaders: translated at creation (gfx_d3dbc.cpp), programs linked per VS/PS pair on first use;
 //   - Y flip: shaders negate gl_Position.y, so images are stored top row first as in D3D and viewports/scissors keep
 //     D3D's top-left coordinates; the Present blit flips the back buffer onto the window;

@@ -1,5 +1,5 @@
-// Texture packs for the GLES front end: the game's DXT/ATI texture levels transcoded ahead of time to ETC2/EAC (the
-// Mali-G31 has no BC formats), found at run time by the content of the level the game uploads. Shared by the offline
+// Texture packs for the GLES front end: the game's DXT/ATI texture levels transcoded ahead of time to ETC2/EAC,
+// found at run time by the content of the level the game uploads. Shared by the offline
 // tool (tools/texpack/texpack.cpp) and the renderer (gfx_gles.cpp).
 //
 // File (all little-endian):

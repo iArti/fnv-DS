@@ -123,7 +123,28 @@ bool open_window()
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);              // the back buffer is an FBO with its own depth
     if (const char* w = getenv("FNV_WIDTH")) g_win_w = atoi(w);
     if (const char* h = getenv("FNV_HEIGHT")) g_win_h = atoi(h);
-    g_win = SDL_CreateWindow("Fallout: New Vegas", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, g_win_w, g_win_h,
+    const int displays = SDL_GetNumVideoDisplays();
+    int position = SDL_WINDOWPOS_UNDEFINED;
+    for (int i = 0; i < displays; ++i)
+    {
+        const char* name = SDL_GetDisplayName(i);
+        SDL_Rect bounds{};
+        SDL_GetDisplayBounds(i, &bounds);
+        glog("[gfx] display %d: %s (%dx%d at %d,%d)\n", i, name ? name : "unknown",
+             bounds.w, bounds.h, bounds.x, bounds.y);
+    }
+    if (const char* selection = getenv("FNV_DISPLAY_INDEX"))
+    {
+        char* end = nullptr;
+        const long index = strtol(selection, &end, 10);
+        if (end != selection && !*end && index >= 0 && index < displays)
+        {
+            position = SDL_WINDOWPOS_CENTERED_DISPLAY(static_cast<int>(index));
+            glog("[gfx] requesting display %ld\n", index);
+        }
+        else glog("[gfx] invalid FNV_DISPLAY_INDEX=%s; using compositor default\n", selection);
+    }
+    g_win = SDL_CreateWindow("Fallout: New Vegas", position, position, g_win_w, g_win_h,
                              SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN_DESKTOP);
     if (!g_win)
     {
@@ -139,6 +160,7 @@ bool open_window()
     SDL_GL_MakeCurrent(g_win, g_ctx);
     SDL_GL_SetSwapInterval(getenv("FNV_VSYNC") ? atoi(getenv("FNV_VSYNC")) : 0);
     SDL_GL_GetDrawableSize(g_win, &g_win_w, &g_win_h);
+    glog("[gfx] actual SDL display index: %d\n", SDL_GetWindowDisplayIndex(g_win));
     SDL_ShowCursor(SDL_DISABLE);
     open_pad();
     glog("[gfx] %s, %s, %s; window %dx%d (video driver %s)\n", (const char*)glGetString(GL_VENDOR),
@@ -148,9 +170,7 @@ bool open_window()
 }
 
 // ---- the device's controller as XInput pad 0 -------------------------------------------------------------------------------
-// SDL's game controller API with the system's mapping database (ROCKNIX: /usr/config/SDL-GameControllerDB; the RG35XX
-// Pro's "H700 Gamepad"; SDL maps face buttons by position, swapped to the device's labels below), converted to
-// XINPUT_GAMEPAD.
+// Use SDL's standard controller API and the ROCKNIX mapping database; do not hardcode a device GUID.
 // The game handles pads itself (bUse Joystick, set by the preset): button prompts, analog movement, rumble. Holding the
 // guide (Menu) button for 2 s quits. Rumble is off unless FNV_RUMBLE=1 (user request: the device's motor could be left
 // running continuously, e.g. when the game stops re-sending or stalls, and may be damaged); the motor is also
@@ -176,14 +196,19 @@ void open_pad()
                 glog("[pad] %d mappings from %s\n", n, f);
                 break;
             }
-        // the RG35XX Pro's pad, in case no database is found
-        SDL_GameControllerAddMapping("1900f6a24b480000df14000000010000,H700 Gamepad,platform:Linux,x:b3,a:b1,b:b0,y:b2,"
-            "back:b8,guide:b10,start:b9,dpleft:b15,dpdown:b14,dpright:b16,dpup:b13,leftshoulder:b4,lefttrigger:b6,"
-            "rightshoulder:b5,righttrigger:b7,leftstick:b11,rightstick:b12,leftx:a0,lefty:a1,rightx:a2,righty:a3,");
     }
     if (g_pad || (getenv("FNV_PAD") && !atoi(getenv("FNV_PAD")))) return;   // FNV_PAD=0: no controller
     for (int i = 0; i < SDL_NumJoysticks(); ++i)
-        if (SDL_IsGameController(i) && (g_pad = SDL_GameControllerOpen(i)))
+    {
+        if (!SDL_IsGameController(i))
+        {
+            char guid[33]{};
+            SDL_JoystickGetGUIDString(SDL_JoystickGetDeviceGUID(i), guid, sizeof guid);
+            const char* name = SDL_JoystickNameForIndex(i);
+            glog("[pad] unmapped joystick %d: %s (%s)\n", i, name ? name : "unknown", guid);
+            continue;
+        }
+        if ((g_pad = SDL_GameControllerOpen(i)))
         {
             static const bool rumble = getenv("FNV_RUMBLE") && atoi(getenv("FNV_RUMBLE"));
             SDL_GameControllerRumble(g_pad, 0, 0, 0);
@@ -191,6 +216,7 @@ void open_pad()
             glog("[pad] %s (joystick %d), rumble %s\n", SDL_GameControllerName(g_pad), i, rumble ? "on" : "off");
             return;
         }
+    }
 }
 
 int16_t axis(SDL_GameControllerAxis a, bool flip)
@@ -211,7 +237,7 @@ void poll_pad()
         {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 0x0100}, {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, 0x0200},
         {SDL_CONTROLLER_BUTTON_A, 0x1000}, {SDL_CONTROLLER_BUTTON_B, 0x2000},
         {SDL_CONTROLLER_BUTTON_X, 0x4000}, {SDL_CONTROLLER_BUTTON_Y, 0x8000}};
-    // The RG35XX Pro is labelled Nintendo style (A right, B bottom, X top, Y left) while SDL maps by position (Xbox:
+    // Nintendo-style handhelds use printed labels (A right, B bottom, X top, Y left) while SDL maps by position (Xbox:
     // A bottom): by default swap A/B and X/Y so the button printed A is the game's A and prompts match the labels.
     // FNV_PAD_LAYOUT=position keeps SDL's positional (Xbox) layout.
     static const bool by_label = !(getenv("FNV_PAD_LAYOUT") && !strcmp(getenv("FNV_PAD_LAYOUT"), "position"));
@@ -221,7 +247,7 @@ void poll_pad()
     if (by_label)
         buttons = (buttons & 0x0fff) | (buttons & 0x1000) << 1 | (buttons & 0x2000) >> 1 |
                   (buttons & 0x4000) << 1 | (buttons & 0x8000) >> 1;
-    // triggers: 0..32767 -> 0..255 (the H700's are digital: 0 or full)
+    // triggers: 0..32767 -> 0..255
     uint32_t lt = SDL_GameControllerGetAxis(g_pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) >> 7;
     uint32_t rt = SDL_GameControllerGetAxis(g_pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) >> 7;
     buttons |= (lt > 255 ? 255 : lt) << 16 | (rt > 255 ? 255 : rt) << 24;
@@ -384,9 +410,8 @@ void gfx_drain_forever()
 }
 
 bool fnv_linux_frontend_enabled() { return !getenv("FNV_HEADLESS"); }
-// The device's GPU (Mali-G31, one core) is the limit with graphics on; this preset roughly doubles the frame rate at
-// the porch (11.3 -> 21.5 fps with mediump, measured 2026-12-08): no image-space/HDR, refraction, blur, water
-// reflections or actor/canopy shadows, 3x3 loaded cells, sparse grass, shorter LOD fades, 480x360 scaled to the screen.
+// Conservative starting preset for hardware validation: disable costly effects, reduce draw distance,
+// and scale a 480x360 internal framebuffer to the screen.
 // Used when FNV_INI is not set; FNV_GFX_PRESET=none turns it off. (Headless runs keep the INI as it is.)
 const char kLowPreset[] =
     "bImageSpaceEffects:Display=1;bUseRefractionShader:Display=0;bUseWaterRefractions:Water=0;bUseBlurShader:BlurShader=0;"
