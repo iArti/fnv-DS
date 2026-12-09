@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
 """Build the Linux version of the whole-game recompiler: out/recomp/recomp_NN.cpp (tools/recomp.py), the portable
-runtime + PAL, and port/recomp/host_linux.cpp, for a 32-bit process. The default target is armhf (ROCKNIX handhelds,
-Cortex-A53), cross-compiled with clang against the Arm GNU toolchain's sysroot and libstdc++.
+runtime + PAL, and port/recomp/host_linux.cpp, targeting aarch64 by default for RG DS; cross-compiled with clang against the Arm GNU toolchain.
 
 The binary is linked above the exe's image (0x00400000-0x0140d000), which host_linux.cpp maps at its own addresses.
 A shard whose source, headers and flags are unchanged keeps its object.
 
-env: FNV_ARM_TC   the Arm GNU toolchain folder (arm-gnu-toolchain-*-x86_64-arm-none-linux-gnueabihf)
+env: FNV_ARM_TC   the Arm GNU toolchain folder (arm-gnu-toolchain-*-x86_64-aarch64-none-linux-gnu)
      FNV_OPT      optimisation (default -O2)
      FNV_LTO=1    ThinLTO across shards
      FNV_CC=gcc   compile and link with the Arm GNU toolchain's g++ instead of clang++ (armhf/aarch64; still links with lld)
      FNV_GFX=1    add the SDL2 + GLES front end (host_linux_gfx.cpp), linked against FNV_GFX_SYSROOT libraries
-usage: python tools/recomp_build_linux.py [--jobs N] [--out out/recomp/linux_armhf]
+usage: python tools/recomp_build_linux.py [--jobs N] [--out out/recomp/linux_aarch64]
 """
 import argparse
 import hashlib
@@ -23,9 +22,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / 'out/recomp'
-# FNV_TARGET: armhf (default, the device's 32-bit userland), aarch64 (the device's 64-bit userland), or i686 (the bench
-# PC, for debugging). The Arm GNU toolchain folder and triple follow the target.
-FNV_TARGET = os.environ.get('FNV_TARGET', 'armhf')
+# aarch64 is the RG DS target; armhf and i686 are generic development targets.
+FNV_TARGET = os.environ.get('FNV_TARGET', 'aarch64')
+if FNV_TARGET not in {'aarch64', 'armhf', 'i686'}:
+    raise SystemExit('FNV_TARGET must be aarch64, armhf or i686')
 I686 = FNV_TARGET == 'i686'
 AARCH64 = FNV_TARGET == 'aarch64'
 TRIPLE = 'aarch64-none-linux-gnu' if AARCH64 else 'arm-none-linux-gnueabihf'
@@ -56,10 +56,10 @@ if I686:
     TARGET = ['--target=i686-pc-linux-gnu', '-march=pentium4', '-msse2', '-mfpmath=sse']
 elif AARCH64:
     TARGET = ['--target=aarch64-none-linux-gnu', '--sysroot=' + str(SYSROOT), '--gcc-toolchain=' + str(TC),
-              '-mcpu=cortex-a53']
+              '-mcpu=cortex-a55']
 else:
     TARGET = ['--target=' + TRIPLE, '--sysroot=' + str(SYSROOT), '--gcc-toolchain=' + str(TC),
-              '-mcpu=cortex-a53', '-mfpu=neon-fp-armv8', '-mfloat-abi=hard', '-marm']
+              '-march=armv8-a', '-mfpu=neon-fp-armv8', '-mfloat-abi=hard', '-marm']
 GCC = os.environ.get('FNV_CC') == 'gcc'
 CXX = 'clang++'
 if GCC:
@@ -82,12 +82,8 @@ LTO = os.environ.get('FNV_LTO') == '1'
 LDFLAGS = TARGET + ['-fuse-ld=lld', '-no-pie', '-pthread'] + (['-static'] if I686 else ['-static-libstdc++', '-static-libgcc']) + [
                     # above the exe image and the fixed-address area's likely home; shared libraries go high
                     '-Wl,--image-base=0x20000000', '-Wl,-z,noexecstack', '-Wl,--gc-sections', '-Wl,--icf=safe']
-# profile-ordered link: hot functions first (icache/iTLB). The device porch profile put this at +1.6% (28.2 -> 28.7);
-# the file lists mangled names, stale entries are ignored by lld. FNV_ORDER=<file> picks another, FNV_ORDER=0 off.
-# The default file is an armhf profile: aarch64 and PGO builds skip it, since an explicit ordering file makes lld drop
-# its own call-graph-profile sort (fed by PGO), which measured +0.7% over the armhf order on aarch64+PGO (29.67 vs 29.46).
-ORDER = os.environ.get('FNV_ORDER', '0' if (AARCH64 or os.environ.get('FNV_PGO')) else
-                       str(ROOT.parent / 'profiles/porch_armhf.order'))
+# Optional symbol order from an explicitly supplied profile; no board-specific profile is bundled.
+ORDER = os.environ.get('FNV_ORDER', '0')
 if ORDER != '0' and Path(ORDER).exists() and '--symbol-ordering-file' not in os.environ.get('FNV_LDFLAGS', ''):
     LDFLAGS += ['-Wl,--symbol-ordering-file=' + ORDER]
 if LTO:
