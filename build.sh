@@ -28,26 +28,16 @@ find_game() {   # the game in any Steam library on this PC (native, ~/.steam or 
   return 0
 }
 
-GAME=${1:-}
-if [ -z "$GAME" ]; then
-  FOUND=$(find_game)
-  [ -t 0 ] || GAME=$FOUND
-  if [ -z "$GAME" ] && [ -t 0 ]; then
-    echo "Where is Fallout: New Vegas installed? (Steam: right-click the game > Manage > Browse local files)"
-    [ -n "$FOUND" ] && echo "Found: $FOUND  (press Enter to use it)"
-    read -r -p "Fallout New Vegas folder: " GAME || true
-    GAME=${GAME:-$FOUND}
-    GAME=${GAME%\"}; GAME=${GAME#\"}; GAME=${GAME%\'}; GAME=${GAME#\'}   # pasted with quotes
-  fi
+CHECK=0
+case "${1:-}" in
+  --check) CHECK=1; shift ;;
+  -h|--help)
+    printf '%s\n' 'Usage: ./build.sh [GAME_DIRECTORY] [OUTPUT_DIRECTORY]' '       ./build.sh --check [GAME_DIRECTORY]'
+    exit 0 ;;
+esac
+if [ "$CHECK" = 1 ] && [ "$#" -gt 1 ]; then
+  echo 'usage: ./build.sh --check [GAME_DIRECTORY]' >&2; exit 2
 fi
-[ -n "$GAME" ] || { echo "usage: ./build.sh \"<Fallout New Vegas folder>\" [out folder]" >&2; exit 1; }
-[ -d "$GAME" ] || { echo "error: no such folder: $GAME" >&2; exit 1; }
-GAME=$(cd "$GAME" && pwd)
-OUT=$(mkdir -p "${2:-$R/output}" && cd "${2:-$R/output}" && pwd)
-echo "game:   $GAME"
-echo "output: $OUT"
-MEM_JOBS=$(awk '/^MemTotal:/ { j = int(($2 / 1024 - 2048) / 1536); print (j < 1 ? 1 : j) }' /proc/meminfo)
-JOBS=${FNV_JOBS:-$(( $(nproc) < MEM_JOBS ? $(nproc) : MEM_JOBS ))}
 IN_WSL=0
 grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null && IN_WSL=1   # Windows Subsystem for Linux
 
@@ -77,7 +67,37 @@ done
 echo '#include <zlib.h>' | clang -E -x c - >/dev/null 2>&1 || die "zlib headers missing (zlib1g-dev / zlib)"
 python3 -c 'import venv' 2>/dev/null || die "python3 venv module missing (python3-venv)"
 [ "$(uname -m)" = x86_64 ] || die "the build machine must be x86-64 Linux"
+if [ "$CHECK" = 1 ] && [ "$#" = 0 ]; then
+  echo 'Host checks passed (x86-64, tools and headers); no game files checked.'
+  exit 0
+fi
+GAME=${1:-}
+if [ -z "$GAME" ]; then
+  FOUND=$(find_game)
+  [ -t 0 ] || GAME=$FOUND
+  if [ -z "$GAME" ] && [ -t 0 ]; then
+    echo "Where is Fallout: New Vegas installed? (Steam: right-click the game > Manage > Browse local files)"
+    [ -n "$FOUND" ] && echo "Found: $FOUND  (press Enter to use it)"
+    read -r -p "Fallout New Vegas folder: " GAME || true
+    GAME=${GAME:-$FOUND}
+    GAME=${GAME%\"}; GAME=${GAME#\"}; GAME=${GAME%\'}; GAME=${GAME#\'}   # pasted with quotes
+  fi
+fi
+[ -n "$GAME" ] || { echo "usage: ./build.sh \"<Fallout New Vegas folder>\" [out folder]" >&2; exit 1; }
+[ -d "$GAME" ] || { echo "error: no such folder: $GAME" >&2; exit 1; }
+GAME=$(cd "$GAME" && pwd)
 [ -f "$GAME/FalloutNV.exe" ] && [ -f "$GAME/Data/FalloutNV.esm" ] || die "$GAME is not a Fallout New Vegas folder"
+[ "$(sha256sum < "$GAME/FalloutNV.exe" | cut -d' ' -f1)" = "$STEAM_EXE_SHA" ] ||
+  die 'FalloutNV.exe is not the supported unmodified Steam 1.4.0.525 executable'
+if [ "$CHECK" = 1 ]; then
+  echo 'Host checks and Steam executable validation passed; no build was started.'
+  exit 0
+fi
+OUT=$(mkdir -p "${2:-$R/output}" && cd "${2:-$R/output}" && pwd)
+echo "game:   $GAME"
+echo "output: $OUT"
+MEM_JOBS=$(awk '/^MemTotal:/ { j = int(($2 / 1024 - 2048) / 1536); print (j < 1 ? 1 : j) }' /proc/meminfo)
+JOBS=${FNV_JOBS:-$(( $(nproc) < MEM_JOBS ? $(nproc) : MEM_JOBS ))}
 
 cd "$R"
 mkdir -p dl toolchains game work
@@ -104,8 +124,6 @@ venv/bin/python -c 'import capstone' 2>/dev/null || venv/bin/pip install -q "$CA
 # ---- 2. the exe without the Steam wrapper ---------------------------------------------------------------------------
 step "FalloutNV.exe"
 if [ ! -f game/FalloutNV.exe ] || [ "$(sha256sum < game/FalloutNV.exe | cut -d' ' -f1)" != $UNPACKED_EXE_SHA ]; then
-  [ "$(sha256sum < "$GAME/FalloutNV.exe" | cut -d' ' -f1)" = $STEAM_EXE_SHA ] ||
-    die "FalloutNV.exe is not the Steam 1.4.0.525 exe this port is built for (or is already modified: verify the game files in Steam)"
   cp "$GAME/FalloutNV.exe" game/FalloutNV.steam.exe
   rm -f game/FalloutNV.steam.exe.unpacked.exe
   if [ $IN_WSL = 1 ]; then
@@ -185,7 +203,7 @@ F="$OUT/fnv"
 mkdir -p "$F/Data" "$F/docs/My Games/FalloutNV" "$F/docs/FalloutNV"
 llvm-objcopy --strip-debug recomp/out/recomp/linux_aarch64_a64gfx/fnv_linux "$F/fnv_a64gfx"
 cp -f game/FalloutNV.exe "$GAME/Fallout_default.ini" "$F/"
-cp -f scripts/device/play.sh "$F/play.sh"
+cp -f scripts/device/play.sh scripts/device/rgds-wayland.sh "$F/"
 cp -f "scripts/device/Fallout New Vegas.sh" "$OUT/Fallout New Vegas.sh"
 chmod +x "$F/fnv_a64gfx" "$F/play.sh" "$OUT/Fallout New Vegas.sh"
 copy() { cp -f --reflink=auto "$1" "$2"; }
